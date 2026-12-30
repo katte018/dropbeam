@@ -1,0 +1,1417 @@
+<!DOCTYPE html>
+<html lang="en" class="antialiased">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DropBeam — Instant Cross-Device File Transfer</title>
+  <meta name="description" content="Minimalist, peer-to-peer ephemeral file transfer between desktop and mobile via QR code or short link." />
+  <meta name="theme-color" content="#09090b" />
+
+  <!-- Inline App Icon & Dynamic PWA Manifest -->
+  <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2309090b'/%3E%3Cpath d='M32 14v26M21 25l11-11 11 11M18 46h28' stroke='%23ffffff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E" />
+  <link id="app-manifest" rel="manifest" href="" />
+
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            surface: {
+              light: '#ffffff',
+              dark: '#0c0c0e',
+            },
+            canvas: {
+              light: '#fafafa',
+              dark: '#070709',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- WebRTC peer connections -->
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu" crossorigin="anonymous"></script>
+
+  <!-- Client-Side QR Code Generator -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <style>
+    /* Refined custom scrollbar & subtle transitions */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(120, 120, 130, 0.25);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(120, 120, 130, 0.45);
+    }
+
+    /* QR Code container crisp rendering */
+    #qr-container img,
+    #qr-container canvas {
+      display: block;
+      margin: 0 auto;
+      border-radius: 8px;
+      max-width: 100%;
+      height: auto !important;
+    }
+
+    @keyframes pulseSubtle {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    .animate-pulse-subtle {
+      animation: pulseSubtle 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+  </style>
+</head>
+<body class="bg-canvas-light text-zinc-900 dark:bg-canvas-dark dark:text-zinc-100 min-h-screen flex flex-col transition-colors duration-200 selection:bg-indigo-500/20 selection:text-indigo-600 dark:selection:text-indigo-300">
+
+  <!-- Top Navigation Bar -->
+  <header class="w-full border-b border-zinc-200/80 dark:border-zinc-800/80 bg-surface-light/80 dark:bg-surface-dark/80 backdrop-blur-md sticky top-0 z-30">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <!-- Brand Identity -->
+      <button id="brand-home-btn" type="button" class="flex items-center gap-2.5 text-left group focus:outline-none">
+        <div class="w-9 h-9 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shadow-sm group-hover:scale-[1.03] transition-transform">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v13" />
+            <path d="m7 8 5-5 5 5" />
+            <path d="M5 21h14" />
+          </svg>
+        </div>
+        <div>
+          <span class="font-semibold tracking-tight text-base block leading-none">DropBeam</span>
+          <span class="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium mt-0.5 block">Ephemeral Device Bridge</span>
+        </div>
+      </button>
+
+      <!-- Header Actions -->
+      <div class="flex items-center gap-2">
+        <!-- Connection Status Pill -->
+        <div id="sync-status-pill" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-zinc-600 dark:text-zinc-400">
+          <span id="sync-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse-subtle"></span>
+          <span id="sync-label">Connecting...</span>
+        </div>
+
+        <!-- Install Desktop App Button -->
+        <button id="install-desktop-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/80 text-zinc-700 dark:text-zinc-200 transition-colors shadow-2xs">
+          <svg class="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2" />
+            <path d="M8 21h8" />
+            <path d="M12 17v4" />
+          </svg>
+          <span>Install App</span>
+        </button>
+
+        <!-- Theme Toggle -->
+        <button id="theme-toggle-btn" type="button" aria-label="Toggle color theme" class="p-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/80 text-zinc-600 dark:text-zinc-300 transition-colors">
+          <!-- Sun Icon (shown in dark mode) -->
+          <svg class="w-4 h-4 hidden dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <!-- Moon Icon (shown in light mode) -->
+          <svg class="w-4 h-4 block dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12 flex flex-col justify-center">
+
+    <!-- VIEW 1: LANDING / START OR JOIN SESSION -->
+    <section id="view-landing" class="space-y-8">
+      <!-- Hero Intro -->
+      <div class="max-w-2xl space-y-3">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60">
+          <span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+          <span>Zero accounts • Self-destructing transfer rooms</span>
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-900 dark:text-white leading-[1.15]">
+          Beam files between your phone and desktop in seconds.
+        </h1>
+        <p class="text-sm sm:text-base text-zinc-500 dark:text-zinc-400 leading-relaxed">
+          Drop files to create an instant private room with a QR code and short link. Files go directly between your devices, so keep this page open on both until the transfer finishes. The room clears when time runs out.
+        </p>
+      </div>
+
+      <!-- Two-Column Action Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+
+        <!-- Left Card: Drop Files to Create Room (7 cols) -->
+        <div class="lg:col-span-7 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-surface-light dark:bg-surface-dark p-6 sm:p-8 shadow-xs flex flex-col justify-between space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-semibold text-zinc-900 dark:text-white">Send Files</h2>
+              <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Generates a QR code &amp; link for your other device</p>
+            </div>
+
+            <!-- Expiration Selector Pills -->
+            <div class="flex items-center gap-1.5 bg-zinc-100 dark:bg-zinc-900 p-1 rounded-xl border border-zinc-200/70 dark:border-zinc-800" role="group" aria-label="Auto-delete timer">
+              <span class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 pl-2 pr-1">Expires:</span>
+              <button type="button" data-ttl="2" class="ttl-btn px-2.5 py-1 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-all">2m</button>
+              <button type="button" data-ttl="5" class="ttl-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-2xs transition-all">5m</button>
+              <button type="button" data-ttl="10" class="ttl-btn px-2.5 py-1 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-all">10m</button>
+            </div>
+          </div>
+
+          <!-- Drag & Drop Zone -->
+          <div id="landing-dropzone" tabindex="0" role="button" aria-label="Upload files" class="group relative flex-1 min-h-[220px] rounded-2xl border-2 border-dashed border-zinc-300 dark:border-zinc-700 hover:border-indigo-500 dark:hover:border-indigo-400 bg-zinc-50/70 dark:bg-zinc-900/40 hover:bg-indigo-50/30 dark:hover:bg-indigo-950/20 transition-all cursor-pointer flex flex-col items-center justify-center p-6 text-center focus:outline-none focus:ring-2 focus:ring-indigo-500/40">
+            <input id="landing-file-input" type="file" multiple class="hidden" />
+            <div class="w-12 h-12 rounded-2xl bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center mb-4 shadow-2xs group-hover:scale-105 transition-transform">
+              <svg class="w-6 h-6 text-zinc-700 dark:text-zinc-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+            </div>
+            <p class="text-sm font-medium text-zinc-900 dark:text-white">
+              Drop files here or <span class="text-indigo-600 dark:text-indigo-400 underline underline-offset-4">browse device</span>
+            </p>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1.5 max-w-xs">
+              Photos, PDFs, videos, archives, or documents up to 200 MB per file
+            </p>
+          </div>
+
+          <!-- Optional: Start Empty Room Button (for scanning first, dropping second) -->
+          <div class="flex items-center justify-between pt-1 border-t border-zinc-100 dark:border-zinc-800/80">
+            <span class="text-xs text-zinc-500 dark:text-zinc-400">Want to pair your phone first?</span>
+            <button id="create-empty-room-btn" type="button" class="text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:text-indigo-600 dark:hover:text-indigo-400 inline-flex items-center gap-1 transition-colors py-1">
+              <span>Generate pairing QR first</span>
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 12h14" />
+                <path d="m12 5 7 7-7 7" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right Card: Join Existing Room via Code (5 cols) -->
+        <div class="lg:col-span-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-surface-light dark:bg-surface-dark p-6 sm:p-8 shadow-xs flex flex-col justify-between space-y-6">
+          <div class="space-y-1.5">
+            <div class="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center mb-3">
+              <svg class="w-5 h-5 text-zinc-700 dark:text-zinc-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="14" width="7" height="7" rx="1" />
+                <path d="M3 14h7v7H3z" />
+              </svg>
+            </div>
+            <h2 class="text-base font-semibold text-zinc-900 dark:text-white">Receive or Connect</h2>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              Already have a 6-character code from your other device? Enter it below to connect instantly.
+            </p>
+          </div>
+
+          <form id="join-room-form" class="space-y-4">
+            <div>
+              <label for="join-code-input" class="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">6-Character Transfer Code</label>
+              <input
+                id="join-code-input"
+                type="text"
+                maxlength="6"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+                placeholder="e.g. K9X4M2"
+                class="w-full px-4 py-3.5 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-center font-mono text-xl font-semibold tracking-[0.28em] uppercase text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-600 placeholder:tracking-normal placeholder:font-sans placeholder:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-all"
+              />
+            </div>
+            <button type="submit" class="w-full py-3 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-medium text-sm transition-colors shadow-2xs flex items-center justify-center gap-2">
+              <span>Connect to Session</span>
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+                <polyline points="10 17 15 12 10 7" />
+                <line x1="15" y1="12" x2="3" y2="12" />
+              </svg>
+            </button>
+          </form>
+
+          <!-- Desktop App Quick Tip -->
+          <div class="rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-zinc-800/80 p-3.5 flex items-start gap-3">
+            <svg class="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 16v-4" />
+              <path d="M12 8h.01" />
+            </svg>
+            <p class="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              <strong class="text-zinc-700 dark:text-zinc-300 font-medium">Keep it on your Desktop:</strong> Click <button type="button" id="inline-save-html-trigger" class="underline hover:text-zinc-900 dark:hover:text-white">Save Standalone App</button> or <span class="font-medium text-zinc-700 dark:text-zinc-300">Install App</span> above for one-click access from your dock or desktop.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: ACTIVE TRANSFER ROOM -->
+    <section id="view-room" class="hidden space-y-6">
+      <!-- Top Session Status & Self-Destruct Bar -->
+      <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-surface-light dark:bg-surface-dark p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+          <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-medium text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">Room Code</span>
+              <span id="room-code-display" class="font-mono text-base font-bold tracking-widest px-2.5 py-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-white">------</span>
+              <span id="peer-badge" class="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border border-zinc-200/80 dark:border-zinc-800">
+                <span id="peer-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                <span id="peer-count-text">1 device active</span>
+              </span>
+            </div>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+              Bidirectional sync active — drop files from either device
+            </p>
+          </div>
+        </div>
+
+        <!-- Countdown & Burn Controls -->
+        <div class="flex items-center justify-between sm:justify-end gap-3 pt-3 sm:pt-0 border-t sm:border-t-0 border-zinc-100 dark:border-zinc-800">
+          <!-- Countdown Display -->
+          <div class="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+            <div class="leading-none">
+              <span class="text-[10px] uppercase tracking-wider font-semibold block opacity-75">Self-Destruct</span>
+              <span id="countdown-timer" class="font-mono text-sm font-bold tracking-tight">05:00</span>
+            </div>
+          </div>
+
+          <!-- Burn / Delete Now Button -->
+          <button id="burn-now-btn" type="button" class="px-3.5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors shadow-2xs inline-flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 6h18" />
+              <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+              <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+            </svg>
+            <span>Delete Now</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Room Grid: QR Pairing Card + Files & Drop Zone -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+        <!-- Left Column: QR Code & Shareable Link (4 cols) -->
+        <div class="lg:col-span-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-surface-light dark:bg-surface-dark p-6 shadow-xs space-y-5">
+          <div class="text-center space-y-1">
+            <h3 class="text-sm font-semibold text-zinc-900 dark:text-white">Scan with Phone Camera</h3>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400">Opens this live room immediately</p>
+          </div>
+
+          <!-- QR Code Card -->
+          <div class="p-4 rounded-2xl bg-white border border-zinc-200/90 shadow-2xs flex items-center justify-center mx-auto max-w-[220px]">
+            <div id="qr-container" class="w-[180px] h-[180px] flex items-center justify-center"></div>
+          </div>
+
+          <!-- Shareable URL Copy Box -->
+          <div class="space-y-2">
+            <label for="share-link-input" class="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Direct Transfer Link</label>
+            <div class="flex items-center gap-1.5">
+              <input
+                id="share-link-input"
+                type="text"
+                readonly
+                class="flex-1 min-w-0 px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 font-mono text-xs text-zinc-700 dark:text-zinc-300 focus:outline-none"
+              />
+              <button id="copy-link-btn" type="button" class="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-medium transition-colors shrink-0 inline-flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span>Copy</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Extend Timer Option -->
+          <div class="pt-3 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between text-xs">
+            <span class="text-zinc-500 dark:text-zinc-400">Need more time?</span>
+            <button id="extend-timer-btn" type="button" class="font-medium text-indigo-600 dark:text-indigo-400 hover:underline">
+              +5 Minutes
+            </button>
+          </div>
+        </div>
+
+        <!-- Right Column: Bidirectional Dropzone & File List (8 cols) -->
+        <div class="lg:col-span-8 space-y-5">
+
+          <!-- Compact Bidirectional Dropzone -->
+          <div id="room-dropzone" tabindex="0" role="button" aria-label="Add more files to room" class="group rounded-2xl border-2 border-dashed border-zinc-300 dark:border-zinc-700 hover:border-indigo-500 dark:hover:border-indigo-400 bg-surface-light dark:bg-surface-dark hover:bg-indigo-50/20 dark:hover:bg-indigo-950/20 p-5 transition-all cursor-pointer flex flex-col sm:flex-row items-center justify-between gap-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/40">
+            <input id="room-file-input" type="file" multiple class="hidden" />
+            <div class="flex items-center gap-3.5 text-center sm:text-left">
+              <div class="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <svg class="w-5 h-5 text-zinc-700 dark:text-zinc-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 5v14" />
+                  <path d="M5 12h14" />
+                </svg>
+              </div>
+              <div>
+                <p class="text-sm font-medium text-zinc-900 dark:text-white">Drop files here to send to connected device</p>
+                <p class="text-xs text-zinc-500 dark:text-zinc-400">Tap to pick photos, videos, or documents from this device</p>
+              </div>
+            </div>
+            <span class="px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-zinc-900 group-hover:bg-indigo-600 group-hover:text-white text-zinc-800 dark:text-zinc-200 text-xs font-medium transition-colors shrink-0">
+              Select Files
+            </span>
+          </div>
+
+          <!-- Active Uploads Queue (Progress Bars) -->
+          <div id="upload-queue-container" class="hidden rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-surface-light dark:bg-surface-dark p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Transferring...</span>
+              <span id="upload-queue-count" class="text-xs font-mono text-zinc-500">0/0</span>
+            </div>
+            <div id="upload-queue-list" class="space-y-2.5"></div>
+          </div>
+
+          <!-- Files Ready for Download -->
+          <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-surface-light dark:bg-surface-dark overflow-hidden shadow-xs">
+            <div class="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <h3 class="text-sm font-semibold text-zinc-900 dark:text-white">Shared Files</h3>
+                <span id="file-count-badge" class="px-2 py-0.5 rounded-full text-xs font-mono font-medium bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400">0</span>
+              </div>
+              <button id="download-all-btn" type="button" class="hidden px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors inline-flex items-center gap-1.5 shadow-2xs">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span>Download All</span>
+              </button>
+            </div>
+
+            <!-- Empty Files State -->
+            <div id="empty-files-state" class="p-10 text-center space-y-2">
+              <div class="w-11 h-11 rounded-2xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center mx-auto text-zinc-400">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+                  <polyline points="13 2 13 9 20 9" />
+                </svg>
+              </div>
+              <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">Waiting for files</p>
+              <p class="text-xs text-zinc-500 dark:text-zinc-400 max-w-xs mx-auto">
+                Scan the QR code with your phone and pick any file, or drop files above from this device.
+              </p>
+            </div>
+
+            <!-- File List Items -->
+            <ul id="shared-files-list" class="divide-y divide-zinc-100 dark:divide-zinc-800/80 hidden"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: SESSION EXPIRED / WIPED CONFIRMATION -->
+    <section id="view-expired" class="hidden max-w-md mx-auto w-full">
+      <div class="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-surface-light dark:bg-surface-dark p-8 text-center shadow-xs space-y-5">
+        <div class="w-14 h-14 rounded-2xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center mx-auto text-zinc-700 dark:text-zinc-300">
+          <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+        </div>
+        <div class="space-y-1.5">
+          <h2 class="text-xl font-semibold text-zinc-900 dark:text-white">Session Expired &amp; Files Deleted</h2>
+          <p id="expired-reason-text" class="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            This transfer room reached its self-destruct timer. The files were cleared from this room.
+          </p>
+        </div>
+        <button id="start-new-session-btn" type="button" class="w-full py-3 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-medium text-sm transition-colors">
+          Start a New Transfer
+        </button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Minimalist Footer -->
+  <footer class="w-full border-t border-zinc-200/70 dark:border-zinc-800/70 py-5 mt-auto">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+      <div class="flex items-center gap-2">
+        <span>DropBeam</span>
+        <span>•</span>
+        <span>Auto-wiping cross-device transfer</span>
+      </div>
+      <div class="flex items-center gap-4">
+        <button id="footer-download-html-btn" type="button" class="hover:text-zinc-900 dark:hover:text-white transition-colors inline-flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Download Standalone App (.html)</span>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Install Desktop App Modal -->
+  <div id="install-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-surface-light dark:bg-surface-dark border border-zinc-200 dark:border-zinc-800 rounded-2xl max-w-md w-full p-6 shadow-xl space-y-5">
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v13" />
+              <path d="m7 8 5-5 5 5" />
+              <path d="M5 21h14" />
+            </svg>
+          </div>
+          <div>
+            <h3 class="text-base font-semibold text-zinc-900 dark:text-white">Put DropBeam on Your Desktop</h3>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400">Launch anytime like a native desktop utility</p>
+          </div>
+        </div>
+        <button id="close-install-modal-btn" type="button" class="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Native PWA Install Button (shown when beforeinstallprompt fires) -->
+      <div id="native-pwa-box" class="hidden p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 space-y-3">
+        <p class="text-xs text-indigo-900 dark:text-indigo-200 leading-relaxed">
+          Your browser supports one-click desktop app installation with a dedicated window and dock icon.
+        </p>
+        <button id="trigger-pwa-install-btn" type="button" class="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors">
+          Install DropBeam Window
+        </button>
+      </div>
+
+      <!-- Manual Desktop / Dock / Standalone File Options -->
+      <div class="space-y-3 text-xs text-zinc-600 dark:text-zinc-400">
+        <div class="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-zinc-800 space-y-1.5">
+          <p class="font-semibold text-zinc-900 dark:text-zinc-200">Option 1: Add to Dock / Taskbar (Chrome, Edge, Safari)</p>
+          <p class="leading-relaxed">
+            In Safari: click <span class="font-medium text-zinc-800 dark:text-zinc-200">Share → Add to Dock</span>.<br />
+            In Chrome/Edge: click the <span class="font-medium text-zinc-800 dark:text-zinc-200">Install icon</span> in the address bar or <span class="font-medium text-zinc-800 dark:text-zinc-200">Menu → Save and Share → Install App</span>.
+          </p>
+        </div>
+
+        <div class="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-zinc-800 space-y-2.5">
+          <p class="font-semibold text-zinc-900 dark:text-zinc-200">Option 2: Save Standalone File to Desktop Folder</p>
+          <p class="leading-relaxed">
+            Download a single self-contained <code class="font-mono text-[11px] bg-zinc-200/70 dark:bg-zinc-800 px-1 py-0.5 rounded">DropBeam.html</code> file directly to your Desktop and double-click it whenever you need to transfer files.
+          </p>
+          <button id="modal-download-html-btn" type="button" class="w-full py-2.5 px-3.5 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-900 dark:text-white font-medium text-xs transition-colors inline-flex items-center justify-center gap-2">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>Download DropBeam.html to Desktop</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Banner -->
+  <div id="toast-container" class="fixed bottom-5 right-0 sm:right-5 z-50 flex flex-col gap-2 pointer-events-none max-w-sm w-full px-4 sm:px-0"></div>
+
+  <!-- Application Logic -->
+  <script type="module">
+    // Application State
+    const state = {
+      selectedTtlMinutes: 5,
+      roomCode: null,
+      roomExpiresAt: null,
+      files: [],
+      deferredInstallPrompt: null,
+      deviceId: crypto.randomUUID ? crypto.randomUUID() : 'dev-' + Math.random().toString(36).slice(2, 10),
+      deviceLabel: /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'Mobile' : 'Desktop'
+    };
+
+    // =========================================================================
+    // 2. THEME & DYNAMIC PWA MANIFEST SETUP
+    // =========================================================================
+    function initTheme() {
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (prefersDark) {
+        document.documentElement.classList.add('dark');
+      }
+      document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+        document.documentElement.classList.toggle('dark');
+      });
+    }
+
+    function initDynamicManifest() {
+      try {
+        const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#09090b"/><path d="M256 112v208M168 200l88-88 88 88M144 368h224" stroke="#ffffff" stroke-width="36" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
+        const iconUrl = 'data:image/svg+xml;base64,' + btoa(iconSvg);
+        const manifest = {
+          name: 'DropBeam — Instant File Transfer',
+          short_name: 'DropBeam',
+          description: 'Ephemeral QR-based file transfer between mobile and desktop.',
+          start_url: window.location.href.split('?')[0],
+          display: 'standalone',
+          background_color: '#09090b',
+          theme_color: '#09090b',
+          icons: [
+            { src: iconUrl, sizes: '192x192', type: 'image/svg+xml' },
+            { src: iconUrl, sizes: '512x512', type: 'image/svg+xml' }
+          ]
+        };
+        const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+        document.getElementById('app-manifest').setAttribute('href', URL.createObjectURL(blob));
+      } catch (err) {
+        console.warn('Manifest setup skipped:', err);
+      }
+    }
+
+    // =========================================================================
+    // 3. UI HELPERS & TOAST NOTIFICATIONS
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const colors = {
+        info: 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-zinc-800 dark:border-zinc-200',
+        success: 'bg-emerald-600 text-white border-emerald-500',
+        error: 'bg-rose-600 text-white border-rose-500'
+      };
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-xs font-medium flex items-center justify-between gap-3 transition-all duration-200 ${colors[type] || colors.info}`;
+      el.innerHTML = `<span>${escapeHtml(message)}</span>`;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(6px)';
+        setTimeout(() => el.remove(), 220);
+      }, 3200);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes || bytes === 0) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    }
+
+    function getFileIconSvg(mimeType = '', fileName = '') {
+      const ext = (fileName.split('.').pop() || '').toLowerCase();
+      if (mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) {
+        return `<svg class="w-5 h-5 text-indigo-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+      }
+      if (mimeType.startsWith('video/') || ['mp4', 'mov', 'webm', 'mkv'].includes(ext)) {
+        return `<svg class="w-5 h-5 text-purple-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>`;
+      }
+      if (mimeType.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'ogg'].includes(ext)) {
+        return `<svg class="w-5 h-5 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
+      }
+      if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) {
+        return `<svg class="w-5 h-5 text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>`;
+      }
+      return `<svg class="w-5 h-5 text-zinc-500 dark:text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`;
+    }
+
+    function switchView(viewName) {
+      document.getElementById('view-landing').classList.add('hidden');
+      document.getElementById('view-room').classList.add('hidden');
+      document.getElementById('view-expired').classList.add('hidden');
+      document.getElementById(`view-${viewName}`).classList.remove('hidden');
+    }
+
+    function updateUrlRoomParam(code) {
+      try {
+        const url = new URL(window.location.href);
+        if (code) {
+          url.searchParams.set('room', code);
+        } else {
+          url.searchParams.delete('room');
+        }
+        window.history.replaceState({}, '', url.toString());
+      } catch (e) {
+        // Ignore history restrictions in sandboxed environments
+      }
+    }
+
+    function getShareableRoomUrl(code) {
+      // A saved standalone copy runs from file://, which a phone cannot open
+      const url = new URL(window.__dropbeam_home || window.location.href);
+      url.search = '';
+      url.hash = '';
+      url.searchParams.set('room', code);
+      return url.toString();
+    }
+
+    // =========================================================================
+    // 4. PEER-TO-PEER ROOM (WebRTC through PeerJS, no backend or accounts)
+    // =========================================================================
+    // The device that creates the room is the host; other devices connect to it.
+    // Files live only in the memory of the connected devices. The public PeerJS
+    // broker only introduces the devices to each other.
+    const PEER_PREFIX = 'dropbeam-v1-';
+    const MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024;
+    const CHUNK_BYTES = 64 * 1024;
+    const READ_BYTES = 1024 * 1024;
+    const HIGH_WATER = 1024 * 1024;
+    const PEER_TIMEOUT_MS = 30000;
+
+    let session = null;
+
+    function setStatus(kind, text) {
+      const colors = { ok: 'bg-emerald-500', wait: 'bg-amber-400 animate-pulse-subtle', bad: 'bg-rose-500' };
+      document.getElementById('sync-dot').className = `w-1.5 h-1.5 rounded-full ${colors[kind]}`;
+      document.getElementById('sync-label').textContent = text;
+    }
+
+    function generateRoomCode() {
+      // Unambiguous alphanumeric characters (no 0/O, 1/I/L)
+      const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+      return Array.from(crypto.getRandomValues(new Uint32Array(6)), (n) => chars[n % chars.length]).join('');
+    }
+
+    function openPeer(id) {
+      return new Promise((resolve, reject) => {
+        const peer = id ? new Peer(id) : new Peer();
+        const timer = setTimeout(() => fail(new Error('Broker timeout')), 15000);
+        function fail(err) {
+          clearTimeout(timer);
+          peer.destroy();
+          reject(err);
+        }
+        peer.once('error', fail);
+        peer.once('open', () => {
+          clearTimeout(timer);
+          peer.off('error', fail);
+          resolve(peer);
+        });
+      });
+    }
+
+    async function createRoom(initialFiles = null) {
+      if (session) return;
+      // Copy now: the file input is cleared as soon as this handler returns
+      const files = initialFiles ? Array.from(initialFiles) : [];
+      const s = (session = { isHost: true, conns: new Set(), dead: false });
+      setStatus('wait', 'Creating room...');
+
+      try {
+        for (let attempt = 0; !s.peer; attempt++) {
+          s.code = generateRoomCode();
+          try {
+            s.peer = await openPeer(PEER_PREFIX + s.code);
+          } catch (err) {
+            if (err.type !== 'unavailable-id' || attempt >= 3) throw err;
+          }
+        }
+      } catch (err) {
+        console.error('Error creating room:', err);
+        session = null;
+        setStatus('bad', 'Connection failed');
+        showToast('Could not reach the pairing service. Check your internet and retry.', 'error');
+        return;
+      }
+
+      s.peer.on('connection', (conn) => attachConnection(s, conn));
+      s.peer.on('error', (err) => console.warn('Peer error:', err.type));
+      // Stay reachable for new devices if the broker link drops
+      s.peer.on('disconnected', () => {
+        setTimeout(() => {
+          if (s.dead) return;
+          try { s.peer.reconnect(); } catch (e) { console.warn(e); }
+        }, 2000);
+      });
+
+      setStatus('ok', 'Room open');
+      enterRoomSession(s, Date.now() + state.selectedTtlMinutes * 60 * 1000);
+      if (files.length) shareFiles(files);
+    }
+
+    async function joinRoom(code) {
+      if (session) return;
+      const cleanCode = code.trim().toUpperCase();
+      if (!/^[A-Z0-9]{6}$/.test(cleanCode)) {
+        showToast('Please enter a valid 6-character room code.', 'error');
+        return;
+      }
+
+      const s = (session = { isHost: false, code: cleanCode, conns: new Set(), dead: false });
+      setStatus('wait', 'Connecting...');
+      showToast('Connecting to your other device...', 'info');
+
+      try {
+        await connectToHost(s);
+      } catch (err) {
+        console.error('Error joining room:', err);
+        s.dead = true;
+        session = null;
+        if (s.peer) s.peer.destroy();
+        setStatus('bad', 'Connection failed');
+        if (err.type === 'peer-unavailable') {
+          showEnded(`Room "${cleanCode}" does not exist, has expired, or the device that created it closed the page.`);
+        } else {
+          showToast('Could not connect. Put both devices on the same Wi-Fi and retry.', 'error');
+        }
+      }
+    }
+
+    async function connectToHost(s) {
+      if (s.peer) s.peer.destroy();
+      s.peer = await openPeer();
+      if (s.dead) return s.peer.destroy();
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Connection timeout')), 20000);
+        const done = (fn, arg) => { clearTimeout(timer); fn(arg); };
+        s.peer.on('error', (err) => done(reject, err));
+        const conn = s.peer.connect(PEER_PREFIX + s.code, { serialization: 'raw', reliable: true });
+        attachConnection(s, conn);
+        // Resolved by the host's first "state" message
+        conn.onReady = () => done(resolve);
+      });
+    }
+
+    async function reconnectToHost(s) {
+      if (s.reconnecting || s.dead) return;
+      s.reconnecting = true;
+      setStatus('wait', 'Reconnecting...');
+      updatePeerBadge(1);
+      while (!s.dead && s.conns.size === 0) {
+        try {
+          await connectToHost(s);
+        } catch (err) {
+          for (const conn of s.conns) dropConnection(s, conn);
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      }
+      s.reconnecting = false;
+    }
+
+    function dropConnection(s, conn) {
+      if (!s.conns.delete(conn)) return;
+      if (conn.incoming && conn.incoming.row) conn.incoming.row.remove();
+      conn.incoming = null;
+      conn.close();
+      if (s.dead) return;
+      if (s.isHost) broadcastState(s);
+      else if (state.roomCode) reconnectToHost(s);
+    }
+
+    function sendMsg(conn, msg) {
+      if (conn.open) conn.send(JSON.stringify(msg));
+    }
+
+    function broadcastState(s) {
+      const greeted = [...s.conns].filter((c) => c.greeted);
+      const count = greeted.length + 1;
+      // Send time left instead of a clock time, since device clocks can differ
+      for (const conn of greeted) sendMsg(conn, { t: 'state', left: state.roomExpiresAt - Date.now(), count });
+      updatePeerBadge(count);
+    }
+
+    function attachConnection(s, conn) {
+      conn.known = new Set();
+      conn.queue = Promise.resolve();
+      conn.lastSeen = Date.now();
+      s.conns.add(conn);
+
+      conn.on('open', () => {
+        conn.lastSeen = Date.now();
+        sendMsg(conn, { t: 'hello', have: state.files.map((f) => f.id) });
+      });
+      conn.on('close', () => dropConnection(s, conn));
+      conn.on('error', () => dropConnection(s, conn));
+      conn.on('data', (data) => {
+        if (s.dead) return;
+        conn.lastSeen = Date.now();
+        if (typeof data === 'string') handleMessage(s, conn, JSON.parse(data));
+        else handleChunk(conn, data);
+      });
+    }
+
+    function handleMessage(s, conn, msg) {
+      switch (msg.t) {
+        case 'hello':
+          conn.greeted = true;
+          msg.have.forEach((id) => conn.known.add(id));
+          if (s.isHost) broadcastState(s);
+          state.files.forEach((f) => queueSend(conn, f));
+          break;
+        case 'state':
+          if (s.isHost) break;
+          if (state.roomCode) {
+            state.roomExpiresAt = Date.now() + msg.left;
+            updateCountdownDisplay();
+          } else {
+            enterRoomSession(s, Date.now() + msg.left);
+          }
+          updatePeerBadge(msg.count);
+          setStatus('ok', 'Connected');
+          if (conn.onReady) conn.onReady();
+          break;
+        case 'extend':
+          if (s.isHost) extendRoom(s);
+          break;
+        case 'burn':
+          endRoom('The session was deleted by a connected device.', true);
+          break;
+        case 'file':
+          conn.known.add(msg.meta.id);
+          conn.incoming = {
+            meta: msg.meta,
+            parts: [],
+            received: 0,
+            skip: state.files.some((f) => f.id === msg.meta.id) || msg.meta.size > MAX_FILE_SIZE_BYTES
+          };
+          if (!conn.incoming.skip) conn.incoming.row = addProgressRow('Receiving', msg.meta.name);
+          break;
+        case 'end':
+          finishIncoming(s, conn);
+          break;
+      }
+    }
+
+    function handleChunk(conn, data) {
+      const inc = conn.incoming;
+      if (!inc || inc.skip) return;
+      inc.received += data.byteLength;
+      if (inc.received > inc.meta.size) {
+        inc.skip = true;
+        inc.parts = [];
+        inc.row.remove();
+        return;
+      }
+      inc.parts.push(data);
+      inc.row.set(inc.received / inc.meta.size);
+    }
+
+    function finishIncoming(s, conn) {
+      const inc = conn.incoming;
+      conn.incoming = null;
+      if (!inc) return;
+      if (inc.row) inc.row.remove();
+      if (inc.skip) return;
+      if (inc.received !== inc.meta.size) {
+        showToast(`"${inc.meta.name}" arrived incomplete. Send it again.`, 'error');
+        return;
+      }
+      const file = { ...inc.meta, blob: new Blob(inc.parts, { type: inc.meta.type }) };
+      addFile(file);
+      showToast(`Received "${file.name}"`, 'success');
+      // The host passes files on to any other connected devices
+      if (s.isHost) for (const other of s.conns) if (other.greeted) queueSend(other, file);
+    }
+
+    function addFile(file) {
+      if (state.files.some((f) => f.id === file.id)) return;
+      state.files = [...state.files, file];
+      renderSharedFiles();
+    }
+
+    function queueSend(conn, file) {
+      if (conn.known.has(file.id)) return;
+      conn.known.add(file.id);
+      conn.queue = conn.queue.then(() => sendFile(conn, file));
+    }
+
+    async function sendFile(conn, file) {
+      if (!conn.open) return;
+      const { blob, ...meta } = file;
+      const row = addProgressRow('Sending', file.name);
+      try {
+        sendMsg(conn, { t: 'file', meta });
+        for (let start = 0; start < blob.size; start += READ_BYTES) {
+          const buf = await blob.slice(start, start + READ_BYTES).arrayBuffer();
+          for (let i = 0; i < buf.byteLength; i += CHUNK_BYTES) {
+            await waitForDrain(conn);
+            if (!conn.open) return; // the reconnect handshake resends it
+            conn.send(buf.slice(i, i + CHUNK_BYTES));
+          }
+          row.set((start + buf.byteLength) / blob.size);
+        }
+        sendMsg(conn, { t: 'end' });
+      } catch (err) {
+        console.error('Send error:', err);
+        showToast(`Failed to send "${file.name}".`, 'error');
+        // Clears the half-sent file on the other side and allows a retry
+        sendMsg(conn, { t: 'end' });
+        conn.known.delete(file.id);
+      } finally {
+        row.remove();
+      }
+    }
+
+    async function waitForDrain(conn) {
+      const dc = conn.dataChannel;
+      while (conn.open && dc.bufferedAmount > HIGH_WATER) {
+        await new Promise((resolve) => {
+          dc.bufferedAmountLowThreshold = HIGH_WATER / 4;
+          const timer = setTimeout(done, 1000);
+          function done() {
+            clearTimeout(timer);
+            dc.removeEventListener('bufferedamountlow', done);
+            resolve();
+          }
+          dc.addEventListener('bufferedamountlow', done);
+        });
+      }
+    }
+
+    function shareFiles(fileList) {
+      if (!session || !state.roomCode) return;
+      for (const f of Array.from(fileList)) {
+        if (f.size > MAX_FILE_SIZE_BYTES) {
+          showToast(`"${f.name}" exceeds the 200 MB limit.`, 'error');
+          continue;
+        }
+        if (f.size === 0) {
+          showToast(`"${f.name}" is empty (0 B).`, 'error');
+          continue;
+        }
+        const file = {
+          id: crypto.randomUUID(),
+          name: f.name,
+          size: f.size,
+          type: f.type || 'application/octet-stream',
+          senderDevice: state.deviceLabel,
+          senderId: state.deviceId,
+          blob: f
+        };
+        addFile(file);
+        for (const conn of session.conns) if (conn.greeted) queueSend(conn, file);
+      }
+    }
+
+    function addProgressRow(verb, name) {
+      const container = document.getElementById('upload-queue-container');
+      const list = document.getElementById('upload-queue-list');
+      const count = document.getElementById('upload-queue-count');
+      const el = document.createElement('div');
+      el.className = 'space-y-1.5';
+      el.innerHTML = `
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-medium text-zinc-800 dark:text-zinc-200 truncate max-w-[70%]">${verb} ${escapeHtml(name)}</span>
+          <span class="pct font-mono text-zinc-500">0%</span>
+        </div>
+        <div class="w-full h-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+          <div class="bar h-full bg-indigo-600 rounded-full" style="width: 0%"></div>
+        </div>
+      `;
+      const refresh = () => {
+        count.textContent = String(list.children.length);
+        container.classList.toggle('hidden', list.children.length === 0);
+      };
+      list.appendChild(el);
+      refresh();
+      return {
+        set(fraction) {
+          const pct = `${Math.round(fraction * 100)}%`;
+          el.querySelector('.pct').textContent = pct;
+          el.querySelector('.bar').style.width = pct;
+        },
+        remove() {
+          el.remove();
+          refresh();
+        }
+      };
+    }
+
+    function updatePeerBadge(count) {
+      const peerText = document.getElementById('peer-count-text');
+      const peerBadge = document.getElementById('peer-badge');
+      if (count > 1) {
+        peerText.textContent = `${count} devices paired`;
+        peerBadge.className = 'inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25';
+      } else {
+        peerText.textContent = '1 device active';
+        peerBadge.className = 'inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border border-zinc-200/80 dark:border-zinc-800';
+      }
+    }
+
+    function enterRoomSession(s, expiresAt) {
+      state.roomCode = s.code;
+      state.roomExpiresAt = expiresAt;
+      state.files = [];
+      renderSharedFiles();
+      updatePeerBadge(1);
+      updateUrlRoomParam(s.code);
+      switchView('room');
+
+      document.getElementById('room-code-display').textContent = s.code;
+      const shareUrl = getShareableRoomUrl(s.code);
+      document.getElementById('share-link-input').value = shareUrl;
+
+      const qrContainer = document.getElementById('qr-container');
+      qrContainer.innerHTML = '';
+      if (typeof QRCode !== 'undefined') {
+        new QRCode(qrContainer, {
+          text: shareUrl,
+          width: 180,
+          height: 180,
+          colorDark: '#09090b',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.M
+        });
+      }
+
+      updateCountdownDisplay();
+      s.countdown = setInterval(() => {
+        if (state.roomExpiresAt - Date.now() <= 0) endRoom('Self-destruct timer completed. The files were cleared from this room.');
+        else updateCountdownDisplay();
+      }, 1000);
+
+      s.heartbeat = setInterval(() => {
+        for (const conn of [...s.conns]) {
+          if (Date.now() - conn.lastSeen > PEER_TIMEOUT_MS) dropConnection(s, conn);
+          else sendMsg(conn, { t: 'ping' });
+        }
+      }, 5000);
+    }
+
+    function updateCountdownDisplay() {
+      if (!state.roomExpiresAt) return;
+      const totalSec = Math.floor(Math.max(0, state.roomExpiresAt - Date.now()) / 1000);
+      const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const secs = String(totalSec % 60).padStart(2, '0');
+      document.getElementById('countdown-timer').textContent = `${mins}:${secs}`;
+    }
+
+    function extendRoom(s) {
+      state.roomExpiresAt += 5 * 60 * 1000;
+      updateCountdownDisplay();
+      broadcastState(s);
+    }
+
+    function endRoom(reason, notifyOthers = false) {
+      const s = session;
+      if (!s) return;
+      if (notifyOthers) for (const conn of s.conns) sendMsg(conn, { t: 'burn' });
+      s.dead = true;
+      session = null;
+      clearInterval(s.countdown);
+      clearInterval(s.heartbeat);
+      // Leave a moment for the delete message to reach the other devices
+      setTimeout(() => s.peer && s.peer.destroy(), 1000);
+      state.roomCode = null;
+      state.roomExpiresAt = null;
+      state.files = [];
+      renderSharedFiles();
+      setStatus('ok', 'Ready');
+      showEnded(reason);
+    }
+
+    function showEnded(reason) {
+      updateUrlRoomParam(null);
+      document.getElementById('expired-reason-text').textContent = reason;
+      switchView('expired');
+    }
+
+    function downloadSingleFile(file) {
+      const url = URL.createObjectURL(file.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = file.name || 'download';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      // Phones may show a confirmation first, so keep the URL alive for a while
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    function renderSharedFiles() {
+      const listEl = document.getElementById('shared-files-list');
+      const emptyEl = document.getElementById('empty-files-state');
+      const countBadge = document.getElementById('file-count-badge');
+      const downloadAllBtn = document.getElementById('download-all-btn');
+
+      countBadge.textContent = String(state.files.length);
+
+      if (state.files.length === 0) {
+        emptyEl.classList.remove('hidden');
+        listEl.classList.add('hidden');
+        downloadAllBtn.classList.add('hidden');
+        listEl.innerHTML = '';
+        return;
+      }
+
+      emptyEl.classList.add('hidden');
+      listEl.classList.remove('hidden');
+      if (state.files.length > 1) {
+        downloadAllBtn.classList.remove('hidden');
+      } else {
+        downloadAllBtn.classList.add('hidden');
+      }
+
+      listEl.innerHTML = '';
+      for (const file of state.files) {
+        const li = document.createElement('li');
+        li.className = 'px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40 transition-colors';
+
+        const isFromThisDevice = file.senderId === state.deviceId;
+        const originTag = isFromThisDevice
+          ? `Sent from this ${escapeHtml(file.senderDevice || 'device')}`
+          : `From ${escapeHtml(file.senderDevice || 'paired device')}`;
+
+        li.innerHTML = `
+          <div class="flex items-center gap-3.5 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0">
+              ${getFileIconSvg(file.type, file.name)}
+            </div>
+            <div class="min-w-0">
+              <p class="text-sm font-medium text-zinc-900 dark:text-white truncate">${escapeHtml(file.name)}</p>
+              <div class="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                <span class="font-mono">${formatBytes(file.size)}</span>
+                <span>•</span>
+                <span class="truncate">${originTag}</span>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="download-item-btn px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-900 hover:text-white dark:hover:bg-white dark:hover:text-zinc-950 text-zinc-800 dark:text-zinc-200 text-xs font-medium transition-colors shrink-0 inline-flex items-center gap-1.5 shadow-2xs">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>Download</span>
+          </button>
+        `;
+
+        const dlBtn = li.querySelector('.download-item-btn');
+        dlBtn.addEventListener('click', () => downloadSingleFile(file));
+        listEl.appendChild(li);
+      }
+    }
+
+    // =========================================================================
+    // 7. CLIPBOARD & STANDALONE DESKTOP APP EXPORT
+    // =========================================================================
+    function copyShareLink() {
+      const input = document.getElementById('share-link-input');
+      input.select();
+      input.setSelectionRange(0, 99999);
+      try {
+        document.execCommand('copy');
+        showToast('Transfer link copied to clipboard', 'success');
+      } catch (err) {
+        showToast('Could not copy automatically—select and copy the link.', 'info');
+      }
+    }
+
+    async function downloadStandaloneHtmlApp() {
+      try {
+        const home = window.location.origin + window.location.pathname;
+        const source = await (await fetch(home)).text();
+        const htmlSource = source.replace('</head>', () => `<script>window.__dropbeam_home = ${JSON.stringify(home)};<\/script>\n</head>`);
+        const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'DropBeam.html';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast('Saved DropBeam.html — move it to your Desktop for 1-click launch!', 'success');
+      } catch (err) {
+        console.error('Standalone download failed:', err);
+        showToast('Unable to export standalone HTML file.', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 8. EVENT LISTENERS & DROPZONE WIRING
+    // =========================================================================
+    function wireDropzone(zoneEl, inputEl, onFilesSelected) {
+      zoneEl.addEventListener('click', () => inputEl.click());
+      zoneEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          inputEl.click();
+        }
+      });
+
+      inputEl.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          onFilesSelected(e.target.files);
+          inputEl.value = '';
+        }
+      });
+
+      ['dragenter', 'dragover'].forEach((evt) => {
+        zoneEl.addEventListener(evt, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          zoneEl.classList.add('border-indigo-500', 'bg-indigo-50/40', 'dark:bg-indigo-950/30');
+        });
+      });
+
+      ['dragleave', 'drop'].forEach((evt) => {
+        zoneEl.addEventListener(evt, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          zoneEl.classList.remove('border-indigo-500', 'bg-indigo-50/40', 'dark:bg-indigo-950/30');
+        });
+      });
+
+      zoneEl.addEventListener('drop', (e) => {
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          onFilesSelected(e.dataTransfer.files);
+        }
+      });
+    }
+
+    function bindEvents() {
+      // Expiration TTL selector buttons
+      document.querySelectorAll('.ttl-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.selectedTtlMinutes = parseInt(btn.dataset.ttl, 10) || 5;
+          document.querySelectorAll('.ttl-btn').forEach((b) => {
+            b.className = 'ttl-btn px-2.5 py-1 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-all';
+          });
+          btn.className = 'ttl-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-2xs transition-all';
+        });
+      });
+
+      // Landing Dropzone
+      wireDropzone(
+        document.getElementById('landing-dropzone'),
+        document.getElementById('landing-file-input'),
+        (files) => createRoom(files)
+      );
+
+      // Room Dropzone (Bidirectional)
+      wireDropzone(
+        document.getElementById('room-dropzone'),
+        document.getElementById('room-file-input'),
+        (files) => shareFiles(files)
+      );
+
+      // Create empty room button (for QR pairing first)
+      document.getElementById('create-empty-room-btn').addEventListener('click', () => {
+        createRoom(null);
+      });
+
+      // Join Room Form
+      document.getElementById('join-room-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const code = document.getElementById('join-code-input').value;
+        joinRoom(code);
+      });
+
+      // Copy Link Button
+      document.getElementById('copy-link-btn').addEventListener('click', copyShareLink);
+
+      // Extend Timer (+5 min)
+      document.getElementById('extend-timer-btn').addEventListener('click', () => {
+        if (!session) return;
+        if (session.isHost) extendRoom(session);
+        else session.conns.forEach((conn) => sendMsg(conn, { t: 'extend' }));
+      });
+
+      // Burn / Delete Now Button
+      document.getElementById('burn-now-btn').addEventListener('click', () => {
+        endRoom('You deleted this session. The files were cleared from this room.', true);
+      });
+
+      // Download All Button
+      document.getElementById('download-all-btn').addEventListener('click', async () => {
+        for (const file of state.files) {
+          downloadSingleFile(file);
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      });
+
+      // Start New Session / Brand Home Button
+      document.getElementById('start-new-session-btn').addEventListener('click', () => {
+        updateUrlRoomParam(null);
+        switchView('landing');
+      });
+
+      document.getElementById('brand-home-btn').addEventListener('click', () => {
+        if (!state.roomCode) {
+          switchView('landing');
+        }
+      });
+
+      // Desktop App Install Modal & Standalone HTML Export
+      const installModal = document.getElementById('install-modal');
+      document.getElementById('install-desktop-btn').addEventListener('click', () => {
+        installModal.classList.remove('hidden');
+      });
+      document.getElementById('close-install-modal-btn').addEventListener('click', () => {
+        installModal.classList.add('hidden');
+      });
+      installModal.addEventListener('click', (e) => {
+        if (e.target === installModal) installModal.classList.add('hidden');
+      });
+
+      document.getElementById('footer-download-html-btn').addEventListener('click', downloadStandaloneHtmlApp);
+      document.getElementById('modal-download-html-btn').addEventListener('click', downloadStandaloneHtmlApp);
+      document.getElementById('inline-save-html-trigger').addEventListener('click', downloadStandaloneHtmlApp);
+
+      // Capture PWA beforeinstallprompt event
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        state.deferredInstallPrompt = e;
+        document.getElementById('native-pwa-box').classList.remove('hidden');
+      });
+
+      document.getElementById('trigger-pwa-install-btn').addEventListener('click', async () => {
+        if (!state.deferredInstallPrompt) return;
+        state.deferredInstallPrompt.prompt();
+        const { outcome } = await state.deferredInstallPrompt.userChoice;
+        if (outcome === 'accepted') {
+          showToast('DropBeam installed to your desktop!', 'success');
+          installModal.classList.add('hidden');
+        }
+        state.deferredInstallPrompt = null;
+      });
+    }
+
+    // Boot Application
+    window.addEventListener('DOMContentLoaded', () => {
+      initTheme();
+      initDynamicManifest();
+      bindEvents();
+      if (typeof Peer === 'undefined') {
+        setStatus('bad', 'Offline');
+        showToast('Could not load the transfer library. Check your internet and reload.', 'error');
+        return;
+      }
+      setStatus('ok', 'Ready');
+      const room = new URLSearchParams(window.location.search).get('room');
+      if (room) joinRoom(room);
+    });
+  </script>
+</body>
+</html>
